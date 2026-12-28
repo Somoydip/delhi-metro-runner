@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Delhi Metro Runner</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,Arial,sans-serif;background:#07111f;color:#fff;overflow:hidden}
+#wrap{height:100dvh;display:flex;flex-direction:column;align-items:center;background:radial-gradient(circle at 50% 0,#17365d,#07111f 60%)}
+header{width:min(520px,100%);padding:12px 16px 6px;display:flex;justify-content:space-between;align-items:center;z-index:2}
+h1{font-size:22px;margin:0;letter-spacing:.2px}h1 span{color:#ffcb05}.sub{font-size:12px;opacity:.75;margin-top:2px}
+#hud{display:flex;gap:8px}.pill{background:#ffffff1a;border:1px solid #ffffff2a;border-radius:999px;padding:7px 11px;font-weight:800;font-size:14px}
+#game{position:relative;width:min(520px,100vw);flex:1;min-height:0}canvas{width:100%;height:100%;display:block;touch-action:none}
+#overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:linear-gradient(#07111f33,#07111fcc)}
+#overlay img{width:112px;height:112px;border-radius:50%;object-fit:cover;border:5px solid #ffcb05;box-shadow:0 12px 40px #0009}
+#overlay h2{font-size:34px;margin:14px 0 6px}#overlay p{opacity:.85;line-height:1.5;max-width:380px}
+button{background:#e31837;color:#fff;border:0;border-radius:999px;padding:14px 28px;font-size:17px;font-weight:900;cursor:pointer;box-shadow:0 8px 24px #e3183755}
+.controls{padding:8px 12px 14px;font-size:13px;opacity:.8;text-align:center}
+.line{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 3px}
+</style></head><body><div id="wrap">
+<header><div><h1>Delhi <span>Metro</span> Runner</h1><div class="sub"><span class="line" style="background:#e31837"></span>Red <span class="line" style="background:#ffcb05"></span>Yellow <span class="line" style="background:#0057b8"></span>Blue Line dash</div></div>
+<div id="hud"><div class="pill">🪙 <span id="coins">0</span></div><div class="pill"><span id="score">0</span>m</div></div></header>
+<div id="game"><canvas id="c"></canvas>
+<div id="overlay"><img src="face.jpg" alt="Runner"><h2 id="title">Catch the Metro!</h2><p id="msg">Dodge trains, barriers and token gates. Collect metro coins through Rajiv Chowk, Kashmere Gate, Hauz Khas and more.</p><button id="start">Start Running</button></div></div>
+<div class="controls">← → move &nbsp; ↑ / Space jump &nbsp; ↓ slide &nbsp;·&nbsp; Swipe on phone</div></div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),overlay=document.getElementById('overlay');
+const face=new Image();face.src='face.jpg';
+let W,H,DPR,running=false,last=0,speed=7,dist=0,coins=0,lane=0,targetLane=0,x=0,jump=0,vy=0,slide=0,spawn=0,stationIdx=0,shake=0;
+let obstacles=[],items=[];
+const stations=['Rajiv Chowk','Kashmere Gate','Hauz Khas','Dwarka','Noida Sec 18','Lajpat Nagar','Karol Bagh','AIIMS','Rohini','Saket'];
+const lineColors=['#e31837','#ffcb05','#0057b8','#009444','#7b2d8b','#f26522'];
+function resize(){DPR=Math.min(devicePixelRatio||1,2);const r=cv.parentElement.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}addEventListener('resize',resize);resize();
+function reset(){speed=7;dist=0;coins=0;lane=targetLane=x=0;jump=vy=slide=0;obstacles=[];items=[];spawn=40;stationIdx=0;updateHud()}
+function updateHud(){document.getElementById('coins').textContent=coins;document.getElementById('score').textContent=Math.floor(dist)}
+function start(){reset();running=true;overlay.style.display='none';last=performance.now();requestAnimationFrame(loop)}
+document.getElementById('start').onclick=start;
+function move(d){targetLane=Math.max(-1,Math.min(1,targetLane+d))}
+function doJump(){if(jump===0){vy=-15;slide=0}}
+function doSlide(){if(jump>0)vy=18;slide=26}
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft')move(-1);if(e.key==='ArrowRight')move(1);if(e.key==='ArrowUp'||e.key===' '){e.preventDefault();running?doJump():start()}if(e.key==='ArrowDown')doSlide()});
+let tx=0,ty=0;cv.addEventListener('touchstart',e=>{tx=e.touches[0].clientX;ty=e.touches[0].clientY},{passive:true});
+cv.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-tx,dy=e.changedTouches[0].clientY-ty;if(Math.abs(dx)>Math.abs(dy)&&Math.abs(dx)>24)move(dx>0?1:-1);else if(dy<-24)doJump();else if(dy>24)doSlide()});
+function laneX(l,z){const horizon=H*0.28,p=1-z;const spread=W*0.34*p+18;return W/2+l*spread}
+function laneY(z){const horizon=H*0.28;return horizon+(H*0.82-horizon)*Math.pow(1-z,1.7)}
+function spawnObj(){
+ const l=[-1,0,1][Math.floor(Math.random()*3)];
+ const types=['train','barrier','gate'];
+ obstacles.push({lane:l,z:1,type:types[Math.floor(Math.random()*types.length)],color:lineColors[Math.floor(Math.random()*lineColors.length)]});
+ if(Math.random()<.75){const cl=[-1,0,1][Math.floor(Math.random()*3)];for(let i=0;i<4;i++)items.push({lane:cl,z:1+i*.045})}
+}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ // sky / tunnel
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0b2447');g.addColorStop(.32,'#12365f');g.addColorStop(.33,'#263238');g.addColorStop(1,'#111');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ // station sign
+ ctx.fillStyle='#f5c400';roundRect(W/2-118,18,236,42,8);ctx.fill();ctx.fillStyle='#111';ctx.font='900 19px system-ui';ctx.textAlign='center';ctx.fillText(stations[stationIdx%stations.length],W/2,46);
+ ctx.font='700 10px system-ui';ctx.fillText('DELHI METRO  •  अगला स्टेशन',W/2,57);
+ // pillars and lights
+ for(let i=0;i<9;i++){const z=((i/9)+(dist*.002)%(1/9));const y=laneY(z),s=.25+(1-z)*1.4;ctx.fillStyle='#ffffff22';ctx.fillRect(18-(1-z)*30,y-120*s,10*s,130*s);ctx.fillRect(W-28+(1-z)*30,y-120*s,10*s,130*s);ctx.fillStyle='#ffe082';ctx.beginPath();ctx.arc(W/2,y-150*s,3*s,0,7);ctx.fill()}
+ // tracks
+ for(let l=-1;l<=1;l++){ctx.strokeStyle='#90a4ae';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(laneX(l,1)-14,laneY(1));ctx.lineTo(laneX(l,0)-52,laneY(0));ctx.stroke();ctx.beginPath();ctx.moveTo(laneX(l,1)+14,laneY(1));ctx.lineTo(laneX(l,0)+52,laneY(0));ctx.stroke();
+  ctx.strokeStyle=lineColors[l+1];ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(laneX(l,1),laneY(1));ctx.lineTo(laneX(l,0),laneY(0));ctx.stroke()}
+ for(let i=0;i<14;i++){const z=((i/14)+(dist*.004)%(1/14));const y=laneY(z);ctx.strokeStyle='#ffffff18';ctx.lineWidth=2+(1-z)*5;ctx.beginPath();ctx.moveTo(laneX(-1,z)-45*(1-z),y);ctx.lineTo(laneX(1,z)+45*(1-z),y);ctx.stroke()}
+ // coins
+ items.sort((a,b)=>b.z-a.z).forEach(it=>{const px=laneX(it.lane,it.z),py=laneY(it.z)-34*(1-it.z)-8,r=5+13*(1-it.z);ctx.fillStyle='#ffcb05';ctx.beginPath();ctx.arc(px,py,r,0,7);ctx.fill();ctx.strokeStyle='#b8860b';ctx.stroke();ctx.fillStyle='#7a5200';ctx.font=`900 ${r}px system-ui`;ctx.fillText('₹',px,py+r*.35)});
+ // obstacles
+ obstacles.sort((a,b)=>b.z-a.z).forEach(o=>{const px=laneX(o.lane,o.z),py=laneY(o.z),s=.18+(1-o.z)*1.25,w=86*s,h=(o.type==='train'?118:o.type==='gate'?92:58)*s;
+  ctx.save();ctx.translate(px,py);
+  if(o.type==='train'){ctx.fillStyle='#cfd8dc';roundRect(-w/2,-h,w,h,14*s);ctx.fill();ctx.fillStyle=o.color;ctx.fillRect(-w/2,-h,w,16*s);ctx.fillStyle='#102a43';roundRect(-w*.36,-h+24*s,w*.72,34*s,6*s);ctx.fill();ctx.fillStyle='#fff59d';ctx.beginPath();ctx.arc(-w*.28,-18*s,7*s,0,7);ctx.arc(w*.28,-18*s,7*s,0,7);ctx.fill();ctx.fillStyle='#263238';ctx.font=`900 ${13*s}px system-ui`;ctx.fillText('DMRC',0,-h+13*s)}
+  else if(o.type==='gate'){ctx.fillStyle='#37474f';roundRect(-w/2,-h,14*s,h,5*s);ctx.fill();roundRect(w/2-14*s,-h,14*s,h,5*s);ctx.fill();ctx.fillStyle='#e31837';ctx.fillRect(-w/2,-h,w,12*s);ctx.fillStyle='#fff';ctx.font=`900 ${12*s}px system-ui`;ctx.fillText('TOKEN GATE',0,-h+24*s)}
+  else{ctx.fillStyle='#f26522';roundRect(-w/2,-h,w,h,8*s);ctx.fill();ctx.fillStyle='#fff';for(let i=-2;i<3;i++){ctx.save();ctx.translate(i*18*s,-h/2);ctx.rotate(-.6);ctx.fillRect(-5*s,-h/2,10*s,h);ctx.restore()}ctx.fillStyle='#111';ctx.font=`900 ${11*s}px system-ui`;ctx.fillText('WORK IN PROGRESS',0,-8*s)}
+  ctx.restore()});
+ drawRunner();
+ if(shake>0){ctx.fillStyle='#e3183733';ctx.fillRect(0,0,W,H)}
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function drawRunner(){
+ const px=laneX(x,0),ground=laneY(0)+34,py=ground+jump,bob=running&&jump===0?Math.abs(Math.sin(dist*.55))*7:0;
+ const bodyH=slide>0?58:104,headR=slide>0?30:38;
+ ctx.fillStyle='#0008';ctx.beginPath();ctx.ellipse(px,ground+8,42,10,0,0,7);ctx.fill();
+ // legs
+ ctx.strokeStyle='#17202a';ctx.lineWidth=13;ctx.lineCap='round';
+ const swing=running?Math.sin(dist*.55)*22:0;
+ ctx.beginPath();ctx.moveTo(px-10,py-bodyH+42);ctx.lineTo(px-16+swing,py-4-bob);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(px+12,py-bodyH+42);ctx.lineTo(px+18-swing,py-4-(7-bob));ctx.stroke();
+ // shoes
+ ctx.fillStyle='#e31837';ctx.beginPath();ctx.ellipse(px-16+swing,py-2-bob,13,6,0,0,7);ctx.ellipse(px+18-swing,py-2-(7-bob),13,6,0,0,7);ctx.fill();
+ // body black sweater white collar
+ ctx.fillStyle='#111827';roundRect(px-34,py-bodyH,68,58,18);ctx.fill();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.moveTo(px-18,py-bodyH+2);ctx.lineTo(px,py-bodyH+24);ctx.lineTo(px+18,py-bodyH+2);ctx.lineTo(px+8,py-bodyH-3);ctx.lineTo(px-8,py-bodyH-3);ctx.closePath();ctx.fill();
+ // arms
+ ctx.strokeStyle='#111827';ctx.lineWidth=11;ctx.beginPath();ctx.moveTo(px-30,py-bodyH+16);ctx.lineTo(px-48,py-bodyH+48-swing*.5);ctx.stroke();ctx.beginPath();ctx.moveTo(px+30,py-bodyH+16);ctx.lineTo(px+48,py-bodyH+48+swing*.5);ctx.stroke();
+ // face
+ const fy=py-bodyH-headR+8-bob*.4;
+ ctx.save();ctx.beginPath();ctx.arc(px,fy,headR,0,7);ctx.clip();if(face.complete)ctx.drawImage(face,px-headR,fy-headR,headR*2,headR*2);ctx.restore();
+ ctx.strokeStyle='#ffcb05';ctx.lineWidth=4;ctx.beginPath();ctx.arc(px,fy,headR,0,7);ctx.stroke();
+}
+function gameOver(){running=false;shake=8;document.getElementById('title').textContent='Train caught you!';document.getElementById('msg').innerHTML=`You ran <b>${Math.floor(dist)}m</b> and collected <b>${coins} coins</b>.<br>Best station reached: ${stations[stationIdx%stations.length]}`;document.getElementById('start').textContent='Run Again';overlay.style.display='flex';draw()}
+function loop(t){
+ if(!running)return;const dt=Math.min(32,t-last)/16.7;last=t;
+ dist+=speed*dt*.55;speed=Math.min(15,speed+.004*dt);stationIdx=Math.floor(dist/450);
+ x+=(targetLane-x)*.18*dt;
+ if(jump<0||vy!==0){jump+=vy*dt;vy+=.85*dt;if(jump>=0){jump=0;vy=0}}
+ if(slide>0)slide-=dt;
+ spawn-=dt;if(spawn<=0){spawnObj();spawn=Math.max(34,72-speed*2.2)+Math.random()*24}
+ obstacles.forEach(o=>o.z-=speed*dt/620);items.forEach(i=>i.z-=speed*dt/620);
+ items=items.filter(i=>{if(i.z<.035&&i.z>-.03&&Math.abs(i.lane-x)<.45&&jump>-95){coins++;return false}return i.z>-.05});
+ for(const o of obstacles){if(o.z<.045&&o.z>-.025&&Math.abs(o.lane-x)<.48){
+   const cleared=o.type==='barrier'?jump<-62:o.type==='gate'?slide>0:false;
+   if(!cleared){gameOver();return}
+ }}
+ obstacles=obstacles.filter(o=>o.z>-.08);
+ updateHud();draw();requestAnimationFrame(loop);
+}
+face.onload=draw;draw();
+</script></body></html>
